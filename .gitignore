@@ -1,0 +1,79 @@
+# ============================================================
+# Dependencias (se reinstalan con composer install / npm install)
+# ============================================================
+/vendor/
+/node_modules/
+/Modules/*/node_modules/
+/Modules/*/vendor/
+
+# ============================================================
+# Entorno y secretos: NUNCA al repositorio
+# ============================================================
+.env
+.env.*
+!.env.example
+auth.json
+*.pem
+*.key
+*.p12
+
+# ============================================================
+# Generados por Laravel / herramientas
+# (bootstrap/cache y storage/* se controlan con su propio .gitignore)
+# ============================================================
+/public/hot
+/public/storage
+/storage/debugbar/
+/storage/*.key
+/.phpunit.cache/
+.phpunit.result.cache
+composer.phar
+npm-debug.log
+yarn-error.log
+
+# ============================================================
+# Logs, respaldos, volcados de base de datos y temporales
+# ============================================================
+*.log
+*.sql
+*.sql.gz
+*.dump
+*.bak
+*.orig
+*.rej
+*~
+*.zip
+
+# ============================================================
+# IDE y sistema operativo
+# ============================================================
+/.idea/
+/.vscode/
+/.fleet/
+/.history/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# ============================================================
+# Archivos subidos por usuarios / datos del negocio
+# (se conserva la carpeta con .gitkeep, no su contenido)
+# ============================================================
+/public/images/product/*
+!/public/images/product/zummXD2dvAtI.png
+/public/images/category/*
+/public/images/brand/*
+/public/images/biller/*
+/public/images/supplier/*
+/public/images/employee/*
+/public/images/gift_card/*
+/public/images/qrcodes/*
+/public/documents/*/*
+/public/downloads/*
+/public/stock_count/*
+/public/logo/*
+!/public/logo/sale pro logo 183x50 pix-01.png
+
+# Conservar los marcadores de carpeta (debe ir al final)
+!.gitkeep
