@@ -6770,6 +6770,23 @@
                 values.splice(index, 1);
             });
             $row.remove();
+            posDisablePayIfCartEmpty();
+        }
+
+        // Pay / installment must never stay enabled once the cart has no product lines,
+        // whichever path removed the last one (delete button, stock clamp, IMEI removal, clear).
+        function posDisablePayIfCartEmpty() {
+            if ($('#tbody-id input.product-code').length > 0) return;
+            $('.payment-btn').attr('disabled', true);
+            $('#installmentPlanBtn').attr('disabled', true);
+        }
+
+        // While a price refresh is in flight the quantity input still shows the old value.
+        // Chain rapid +/- clicks from the quantity already requested so no click is lost.
+        function posRequestedQty($row, shownQty) {
+            var state = $row.data('salepro-pricing');
+            var requested = state && state.requestedQty !== undefined ? state.requestedQty : shownQty;
+            return parseFloat(requested) || 0;
         }
 
         function addNewProduct(data) {
@@ -7777,7 +7794,7 @@
             rowindex = $(this).closest('tr').index();
             var qtyInput = $('table.order-list tbody tr:nth-child(' + (rowindex + 1) + ') .qty');
 
-            var qty = parseFloat(qtyInput.val()) || 0;
+            var qty = posRequestedQty(qtyInput.closest('tr'), qtyInput.val());
             var max_qty = parseFloat(qtyInput.attr('max'));
             if (!qty)
                 qty = 1;
@@ -7797,7 +7814,7 @@
         $("#myTable").on('click', '.minus', function () {
             rowindex = $(this).closest('tr').index();
             var $qtyInput = $('table.order-list tbody tr:nth-child(' + (rowindex + 1) + ') .qty');
-            var currentQty = parseFloat($qtyInput.val()) || 0;
+            var currentQty = posRequestedQty($qtyInput.closest('tr'), $qtyInput.val());
             var qty = currentQty - 1;
             if (qty > 0) {
                 if (is_variant[rowindex])
@@ -10051,6 +10068,7 @@
             const state = posPricingState($row, rowindex);
             const revision = state.revision = (state.revision || 0) + 1;
             if (state.manual || state.restored || window.POS_PRICE_TYPE === 'wholesale' || !navigator.onLine) {
+                delete state.requestedQty;
                 $row.find('.qty').val(qty);
                 checkQuantity(String(qty), true);
                 return;
@@ -10060,31 +10078,60 @@
             const product_id = $row.find('.product-id').val();
             const pricingRow = $row.get(0);
             if (pricingRow) pricingRow.dataset.posPricingPending = String(Number(pricingRow.dataset.posPricingPending || 0) + 1);
+            state.requestedQty = Number(qty);
+
+            // The "pricing pending" marker disables Pay/Draft while the price is refreshed.
+            // It must be released exactly once on every outcome: jQuery skips `complete`
+            // when `success` throws, which used to leave Pay blocked until a page reload.
+            let pricingReleased = false;
+            function releasePricing() {
+                if (pricingReleased) return;
+                pricingReleased = true;
+                let remaining = 0;
+                if (pricingRow) {
+                    remaining = Number(pricingRow.dataset.posPricingPending || 1) - 1;
+                    if (remaining > 0) pricingRow.dataset.posPricingPending = String(remaining);
+                    else delete pricingRow.dataset.posPricingPending;
+                }
+                // Once every refresh of this row has finished, the input is the source of truth again.
+                if (remaining <= 0) delete state.requestedQty;
+                // The bottom-bar Pay button is derived from "cart has lines and nothing pending".
+                syncFastRetailBottomBar();
+            }
 
             $.ajax({
                 type: 'GET',
                 async: true,
+                timeout: 20000,
                 url: '{{url("/")}}/sales/check-discount?qty=' + qty + '&customer_id=' + customer_id + '&product_id=' + product_id + '&warehouse_id=' + warehouse_id,
-                complete: function () {
-                    if (!pricingRow) return;
-                    const remaining = Number(pricingRow.dataset.posPricingPending || 1) - 1;
-                    if (remaining > 0) pricingRow.dataset.posPricingPending = String(remaining);
-                    else delete pricingRow.dataset.posPricingPending;
+                complete: releasePricing,
+                error: function (xhr, textStatus) {
+                    if (textStatus !== 'abort') SaleProToast.show('Could not refresh the price. Please try again.');
                 },
                 success: function (data) {
-                    if (!$row.parent().length || state.revision !== revision) return;
-                    rowindex = $row.index();
-                    if (!state.manual && !state.restored) {
-                        var scale = state.pricingScale || SaleProPosPricing.lookup({price: 1}, posPricingContext()).pricingScale;
-                        // Legacy check-discount returns a discounted price but returns
-                        // zero in its third slot for a promotion. Recover that reduction
-                        // against this row's captured price, not a later product lookup.
-                        var automatic = Math.max(Number(data[2] || 0) * scale,
-                            Number(product_price[rowindex]) - Number(state.modifierBasePrice || 0) - Number(data[0]) * scale, 0);
-                        product_discount[rowindex] = Math.min(Number(product_price[rowindex]), automatic) * posUnitFactor($row, rowindex);
+                    try {
+                        if (!$row.parent().length || state.revision !== revision) return;
+                        // A session redirect or proxy error page is not a discount payload:
+                        // never let it turn the line price into NaN.
+                        if (!Array.isArray(data)) {
+                            SaleProToast.show('Could not refresh the price. Please reload the POS and try again.');
+                            return;
+                        }
+                        rowindex = $row.index();
+                        if (!state.manual && !state.restored) {
+                            var scale = state.pricingScale || SaleProPosPricing.lookup({price: 1}, posPricingContext()).pricingScale;
+                            // Legacy check-discount returns a discounted price but returns
+                            // zero in its third slot for a promotion. Recover that reduction
+                            // against this row's captured price, not a later product lookup.
+                            var automatic = Math.max(Number(data[2] || 0) * scale,
+                                Number(product_price[rowindex]) - Number(state.modifierBasePrice || 0) - Number(data[0]) * scale, 0);
+                            product_discount[rowindex] = Math.min(Number(product_price[rowindex]), automatic) * posUnitFactor($row, rowindex);
+                        }
+                        $row.find('.qty').val(qty);
+                        checkQuantity(String(qty), true);
+                    } finally {
+                        releasePricing();
                     }
-                    $row.find('.qty').val(qty);
-                    checkQuantity(String(qty), true);
                 }
             });
         }
@@ -10342,6 +10389,7 @@
                 $('table.order-list tbody tr:last').remove();
                 rownumber--;
             }
+            posDisablePayIfCartEmpty();
             $('input[name="shipping_cost"]').val('');
             $('input[name="order_discount_value"]').val('');
             $('select[name="order_tax_rate_select"]').val(0);
@@ -10465,10 +10513,16 @@
             if (!$bar.length) return;
             var totalText = $.trim($('#grand-total').text()) || '{{ number_format(0, gen_setting()->decimal, '.', '') }}';
             $bar.find('[data-fast-pay-total]').text(totalText);
-            var canPay = !$('#main-pay-btn').prop('disabled');
+            // Pay/Draft depend on the cart and on pending price refreshes, not on whatever
+            // state #main-pay-btn had at this instant: success runs before the refresh is
+            // released, so reading the button here left Pay disabled after every +/-.
+            var pricingPending = $('#tbody-id tr[data-pos-pricing-pending]').length > 0;
+            var hasLines = $('#tbody-id input.product-code').length > 0;
+            var canPay = hasLines && !pricingPending;
             $('#fast-retail-pay-btn').prop('disabled', !canPay).toggleClass('is-disabled', !canPay);
-            var hasItems = $('#tbody-id input.product-code').length > 0 || Boolean($('.payment-form input[name="sale_id"]').val());
-            $('#fast-retail-draft-btn').prop('disabled', !hasItems).toggleClass('is-disabled', !hasItems);
+            var hasItems = hasLines || Boolean($('.payment-form input[name="sale_id"]').val());
+            var canDraft = hasItems && !pricingPending;
+            $('#fast-retail-draft-btn').prop('disabled', !canDraft).toggleClass('is-disabled', !canDraft);
             $('#fast-retail-shipping-inline').val($('#shipping-cost-val').val() || '');
             $('#fast-retail-coupon-inline').val($('#coupon-code').val() || '');
             var couponDisabled = $('#coupon-code').prop('disabled');
@@ -12778,7 +12832,7 @@
 
 <script src="{{ global_asset('js/pos-experience-navigation.js') }}?v=2"></script>
 @if(($posExperience->experience ?? 'classic') !== 'classic')
-    <script src="{{ global_asset('js/pos-nextgen-shell.js') }}?v=1"></script>
+    <script src="{{ global_asset('js/pos-nextgen-shell.js') }}?v=2"></script>
 @endif
 @if(($posExperience->experience ?? 'classic') === 'restaurant')
     <script src="{{ global_asset('js/pos-nextgen-restaurant.js') }}?v=1"></script>

@@ -61,22 +61,27 @@
         }
     });
 
+    // Pay and Draft follow two facts only: the cart has product lines and no automatic
+    // price refresh is in flight. They are derived on every change instead of restoring
+    // a remembered "previous" state, which went stale whenever the cart changed meanwhile.
     function syncPricingState() {
         var pending = Boolean(layout.querySelector('#tbody-id tr[data-pos-pricing-pending]'));
+        var hasLines = layout.querySelectorAll('#tbody-id input.product-code').length > 0;
         layout.classList.toggle('is-pricing-pending', pending);
-        Array.prototype.forEach.call(layout.querySelectorAll('#main-pay-btn, #draft-btn'), function (button) {
-            if (pending) {
-                if (button.dataset.fastRetailWasDisabled === undefined) {
-                    button.dataset.fastRetailWasDisabled = button.disabled ? 'true' : 'false';
-                }
-                button.disabled = true;
-                button.setAttribute('aria-busy', 'true');
-            } else if (button.dataset.fastRetailWasDisabled !== undefined) {
-                button.disabled = button.dataset.fastRetailWasDisabled === 'true';
-                button.removeAttribute('aria-busy');
-                delete button.dataset.fastRetailWasDisabled;
-            }
-        });
+
+        var pay = layout.querySelector('#main-pay-btn');
+        if (pay) {
+            pay.disabled = pending || !hasLines;
+            if (pending) pay.setAttribute('aria-busy', 'true');
+            else pay.removeAttribute('aria-busy');
+        }
+
+        var draft = layout.querySelector('#draft-btn');
+        if (draft) {
+            draft.disabled = pending;
+            if (pending) draft.setAttribute('aria-busy', 'true');
+            else draft.removeAttribute('aria-busy');
+        }
     }
 
     var cartBody = layout.querySelector('#tbody-id');
